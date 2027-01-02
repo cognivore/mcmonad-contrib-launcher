@@ -10,15 +10,13 @@ struct LauncherSelection {
         rows.indices.contains(row) && rows[row].activatable
     }
 
-    func preferred(keeping row: Int = -1) -> Int? {
-        canSelect(row) ? row : rows.firstIndex(where: \.activatable)
-    }
+    var first: Int? { rows.firstIndex(where: \.activatable) }
 
     func move(from row: Int, _ direction: Direction) -> Int? {
-        guard let current = preferred(keeping: row) else { return nil }
+        guard canSelect(row) else { return first }
         switch direction {
-        case .down: return rows[(current + 1)...].firstIndex(where: \.activatable) ?? current
-        case .up: return rows[..<current].lastIndex(where: \.activatable) ?? current
+        case .down: return rows[(row + 1)...].firstIndex(where: \.activatable) ?? row
+        case .up: return rows[..<row].lastIndex(where: \.activatable) ?? row
         }
     }
 }
@@ -44,6 +42,7 @@ final class LauncherResults: NSObject, NSTableViewDataSource, NSTableViewDelegat
         return table
     }()
     private var selection = LauncherSelection(rows: [])
+    private var needsChoice = false
 
     func numberOfRows(in tableView: NSTableView) -> Int { selection.rows.count }
 
@@ -61,16 +60,28 @@ final class LauncherResults: NSObject, NSTableViewDataSource, NSTableViewDelegat
     }
 
     var selectionMoved: Bool {
-        table.selectedRow > (selection.preferred() ?? 0)
+        table.selectedRow < 0 ? needsChoice : table.selectedRow > (selection.first ?? 0)
     }
 
-    func replace(_ rows: [LauncherRow], preservingSelection: Bool = false) {
-        let previous = preservingSelection ? table.selectedRow : -1
+    func replace(_ rows: [LauncherRow], after change: LauncherChange? = nil) {
+        // A refresh can reorder or retire actions. Losing a choice must leave
+        // Return inert across further refreshes, even if the list empties.
+        // A first result after a loading hint has no previous choice to lose.
+        let preserve = change != nil && change != .index
+        let previous = preserve ? selected?.action : nil
+        let restored = previous.flatMap { action in rows.firstIndex { $0.action == action } }
+        needsChoice = preserve && restored == nil && (previous != nil || needsChoice)
         // A later search may find a different app at the same path or PID.
         if rows.isEmpty { iconCache.removeAll() }
         selection = LauncherSelection(rows: rows)
         table.reloadData()
-        if let row = selection.preferred(keeping: previous) { select(row) }
+        if needsChoice {
+            table.allowsEmptySelection = true
+            table.deselectAll(nil)
+            table.allowsEmptySelection = false
+        } else if let row = restored ?? selection.first {
+            select(row)
+        }
     }
 
     func move(_ direction: LauncherSelection.Direction) {

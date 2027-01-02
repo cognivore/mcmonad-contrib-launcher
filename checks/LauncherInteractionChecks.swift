@@ -133,7 +133,7 @@ enum LauncherInteractionChecks {
         #expect(!results.canActivate(clickedRow: 1))
         #expect(results.canActivate(clickedRow: 3))
         #expect(results.selected?.title == rows[3].title && results.selectionMoved)
-        results.replace(rows, preservingSelection: true)
+        results.replace(rows, after: .later)
         #expect(results.selected?.title == rows[3].title)
 
         #expect(results.tableView(table, heightOfRow: 1) == LauncherResults.rowHeight)
@@ -147,10 +147,102 @@ enum LauncherInteractionChecks {
         #expect(rendered.attribute(.foregroundColor, at: detailStart, effectiveRange: nil) as? NSColor == .secondaryLabelColor)
         #expect(rendered.attribute(.foregroundColor, at: detailStart + 5, effectiveRange: nil) as? NSColor == .systemOrange)
         #expect(results.tableView(table, viewFor: nil, row: 99) == nil)
-        results.replace([.hint("empty")], preservingSelection: true)
+        results.replace([.hint("empty")], after: .later)
         #expect(results.selected == nil)
         #expect(!results.canActivate(clickedRow: 0))
         #expect(!results.canActivate(clickedRow: 3))
+    }
+
+    @MainActor @Test static func refreshFollowsTheChosenAction() throws {
+        _ = NSApplication.shared
+        let results = LauncherResults()
+        func actions(_ names: [String], on id: String = "b1") -> [LauncherRow] {
+            let item = LaterBead(id: BeadID(rawValue: id), title: "Work", status: "open", standing: .ready, priority: 1,
+                                 createdAt: .distantPast, deferUntil: nil, labels: [], origin: nil, waitsFor: [], actions: names)
+            return [.hint(item.title)] + Later.actionRows(item, originAlive: false).map(LauncherRow.later)
+        }
+
+        results.replace(actions(["start", "prompt", "snooze", "done"]))
+        results.move(.down)
+        try #require(results.selected?.title == "Copy the prompt only")
+        results.replace(actions(["prompt", "snooze", "done"]), after: .later)
+        #expect(results.selected?.title == "Copy the prompt only")
+        #expect(results.canActivate(clickedRow: 1))
+        #expect(!results.canActivate(clickedRow: 2))
+        results.replace(actions(["done"]), after: .later)
+        #expect(results.selected == nil)
+        #expect(results.table.selectedRow == -1)
+        #expect(!results.canActivate(clickedRow: 1))
+        #expect(results.selectionMoved)
+        // A missing action cannot come back selected after an empty refresh.
+        results.replace([.hint("Loading")], after: .later)
+        results.replace([], after: .later)
+        results.replace(actions(["done", "prompt"]), after: .later)
+        #expect(results.selected == nil)
+        results.move(.down)
+        #expect(results.canActivate(clickedRow: 1))
+        results.replace(actions(["prompt", "done"]), after: .later)
+        #expect(results.canActivate(clickedRow: 2))
+
+        // A second bead offers exactly the same title and icon.
+        results.replace(actions(["prompt"]))
+        #expect(results.canActivate(clickedRow: 1))
+        results.replace(actions(["prompt"], on: "b2"), after: .later)
+        #expect(results.selected == nil)
+    }
+
+    @MainActor @Test static func summaryRefreshPreservesTheWorkspaceThroughReordering() {
+        _ = NSApplication.shared
+        let results = LauncherResults()
+        func rows(_ tags: [String], refreshing: Bool = false) -> [LauncherRow] {
+            let report = WhatsUpCache.Report(minutes: 5, summariesAsOf: nil, rows: tags.map {
+                .init(tag: $0, summary: nil, refreshing: refreshing)
+            }, isRefreshing: refreshing)
+            return WorkspaceSummaries.results(report, lastPassEnded: nil)
+        }
+        results.replace([.whatsUp(enabled: true)])
+        results.replace(rows([]))
+        results.replace(rows(["A", "B"]), after: .summaries)
+        #expect(results.canActivate(clickedRow: 1))
+        results.table.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+        results.replace(rows(["B", "A"], refreshing: true), after: .summaries)
+        #expect(results.selected?.action == .viewWorkspace(tag: "B"))
+        #expect(results.canActivate(clickedRow: 1))
+        results.replace(rows(["A"]), after: .summaries)
+        #expect(results.selected == nil)
+        results.replace(rows(["B", "A"]), after: .summaries)
+        #expect(results.selected == nil)
+        results.table.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+        #expect(results.selected?.action == .viewWorkspace(tag: "A"))
+    }
+
+    @MainActor @Test static func firstAsyncResultAndNewQueriesStillSelect() {
+        _ = NSApplication.shared
+        let results = LauncherResults()
+        let choice = LauncherRow(title: "Ready", action: .startAwake(length: "30"))
+        results.replace([.hint("Asking awake…")])
+        results.replace([choice], after: .awake)
+        #expect(results.selected?.action == choice.action)
+        results.replace([LauncherRow(title: "Stop", action: .stopAwake)], after: .awake)
+        #expect(results.selected == nil)
+        #expect(!results.canActivate(clickedRow: 0))
+
+        results.replace([.countdown("")])
+        #expect(results.selected == nil)
+        let preview = LauncherRow.countdown("15 check notes")
+        results.replace([preview])
+        #expect(results.selected?.action == preview.action)
+        results.replace([.countdown("20"), preview], after: .later)
+        #expect(results.canActivate(clickedRow: 1))
+        results.replace([.countdown("20")], after: .later)
+        #expect(results.selected == nil)
+        results.replace([.countdown("20")])
+        #expect(results.canActivate(clickedRow: 0))
+        results.replace([.countdown("")])
+        #expect(results.table.selectedRow == -1)
+        #expect(!results.selectionMoved)
+        results.replace([.countdown("5")])
+        #expect(results.canActivate(clickedRow: 0))
     }
 
     @MainActor @Test static func closingResultsReleasesTheIconSnapshot() throws {

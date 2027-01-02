@@ -276,8 +276,7 @@ package final class SpotlightController: NSObject, PanelInput, NSTextFieldDelega
             rows = browsingRows(query, in: session.catalog)
         default: return
         }
-        let preserve = change.map { $0 != .index } ?? (state == .summaries)
-        results.replace(rows, preservingSelection: preserve)
+        results.replace(rows, after: change)
     }
 
     private func browsingRows(_ query: LauncherQuery, in catalog: LauncherCatalog) -> [LauncherRow] {

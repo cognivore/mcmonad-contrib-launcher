@@ -235,14 +235,14 @@ enum LauncherCatalogChecks {
     @Test static func selectionSkipsHints() {
         let row = LauncherRow.timer(.prompt)
         let selection = LauncherSelection(rows: [.hint("header"), row, .hint("divider"), row, .hint("footer")])
-        #expect(selection.preferred() == 1)
-        #expect(selection.preferred(keeping: 3) == 3)
-        #expect(selection.preferred(keeping: 4) == 1)
+        #expect(selection.first == 1)
+        #expect(selection.move(from: -1, .down) == 1)
+        #expect(selection.move(from: 4, .up) == 1)
         #expect(selection.move(from: 1, .up) == 1)
         #expect(selection.move(from: 1, .down) == 3)
         #expect(selection.move(from: 3, .down) == 3)
         #expect(selection.move(from: 3, .up) == 1)
         #expect(LauncherSelection(rows: [.hint("loading")]).move(from: 0, .down) == nil)
-        #expect(LauncherSelection(rows: []).preferred(keeping: 1) == nil)
+        #expect(LauncherSelection(rows: []).first == nil)
     }
 }

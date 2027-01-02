@@ -6,7 +6,7 @@ import MCWindowModel
 
 /// The action and text for one result. AppKit measures and styles only the rows it needs.
 struct LauncherRow {
-    enum Action {
+    enum Action: Equatable {
         case launchApp(AppIndex.AppEntry)
         case newWindow(AppIndex.AppEntry)
         case timer(TimerCommand)

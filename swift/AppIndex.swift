@@ -27,7 +27,7 @@ final class AppIndex {
     )
 
     /// One launchable application.
-    struct AppEntry {
+    struct AppEntry: Equatable {
         let name: String        // display name, e.g. "Google Chrome"
         let url: URL            // bundle URL
         let bundleId: String?
