@@ -1,6 +1,7 @@
 @testable import MCLauncher
 import Foundation
 import MCWindowModel
+import MCIndex
 import Testing
 
 @MainActor
@@ -87,12 +88,12 @@ enum LauncherCatalogChecks {
     }
 
     @Test static func commandCatalog() throws {
-        func app(_ name: String, _ bundleId: String) -> AppIndex.AppEntry {
+        func app(_ name: String, _ bundleId: String?) -> AppIndex.AppEntry {
             .init(name: name, url: URL(fileURLWithPath: "/\(name).app"), bundleId: bundleId, haystack: name.lowercased())
         }
         let display = AttachedDisplay(uuid: "test", name: "Display", frame: .zero, isMain: true)
         let catalog = LauncherCatalog(
-            apps: { [app("Acorn", "test.acorn"), app("Screenshot", "com.apple.screenshot.launcher")] },
+            apps: { [app("Acorn", "test.acorn"), app("Pecan", nil), app("Screenshot", "com.apple.screenshot.launcher")] },
             displays: [(display, .primary)], snapshot: nil, summariesEnabled: false
         )
         let recent = RecentUse()
@@ -108,8 +109,11 @@ enum LauncherCatalogChecks {
             return
         }
         #expect(first.url == second.url)
+        #expect(ordinary.recentKey == .app("test.acorn"))
+        #expect(matches("Pecan").first?.recentKey == .app("/Pecan.app"))
         #expect(ordinary.recentKey == bang.recentKey)
-        #expect(matches("timer").map(\.recentKey).filter { $0 == RecentUse.timer }.count == 1)
+        let timers = matches("timer").filter { $0.recentKey == .timer }
+        #expect(timers.count == 1)
         #expect(matches("screenshot").count == 1)
         #expect(matches("what's up").count == 1)
         let roles = matches("screen").compactMap { row -> ScreenRole? in
@@ -149,23 +153,27 @@ enum LauncherCatalogChecks {
         #expect(rows.map(\.title) == ["Notes   ·  A", "? — Draft   ·  B", "? — Draft   ·  B"])
         let recent = RecentUse()
         let query = LauncherQuery("Draft", summariesEnabled: false)
-        #expect(query.ranked(rows, recent: recent).map(\.recentKey) == ["w:2", "w:3"])
-        recent.touch(RecentUse.window(3))
-        recent.touch(RecentUse.window(1))
-        var reads: [UInt32] = []
-        func text(_ id: UInt32) -> (String, String)? {
-            reads.append(id)
-            let sample = "line one\n📄 DRAFT sent\nline three"
-            return (sample, sample.lowercased())
+        let one = try #require(WindowTarget(observed: (1, 10)))
+        let two = try #require(WindowTarget(observed: (2, 20)))
+        let three = try #require(WindowTarget(observed: (3, 30)))
+        let stale = try #require(WindowTarget(observed: (3, 20)))
+        recent.touch(.window(stale))
+        #expect(query.ranked(rows, recent: recent).map(\.recentKey) == [.window(two), .window(three)])
+        recent.touch(.window(three))
+        recent.touch(.window(one))
+        var reads: [WindowTarget] = []
+        func text(_ target: WindowTarget) -> ScreenIndex.Entry? {
+            reads.append(target)
+            return ScreenIndex.Entry("line one\n📄 DRAFT sent\nline three")
         }
         let empty = LauncherQuery("", summariesEnabled: false)
-        #expect(empty.ranked(rows, recent: recent, evidence: text).map(\.recentKey) == ["w:1", "w:3", "w:2"])
+        #expect(empty.ranked(rows, recent: recent, evidence: text).map(\.recentKey) == [.window(one), .window(three), .window(two)])
         let noise = LauncherQuery("the my of", summariesEnabled: false)
         #expect(noise.ranked(rows, recent: recent, evidence: text).isEmpty)
         #expect(reads.isEmpty)
         let matches = query.ranked(rows, recent: recent, evidence: text)
-        #expect(matches.map(\.recentKey) == ["w:3", "w:2", "w:1"])
-        #expect(reads == [1])
+        #expect(matches.map(\.recentKey) == [.window(three), .window(two), .window(one)])
+        #expect(reads == [one])
         #expect(matches.last?.detail == .init("📄 DRAFT sent", ranges: [NSRange(location: 3, length: 5)]))
         #expect(rows.allSatisfy { $0.detail == nil })
         let missing = LauncherQuery("Draft missing", summariesEnabled: false)

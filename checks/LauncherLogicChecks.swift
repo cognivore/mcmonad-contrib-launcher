@@ -5,17 +5,16 @@ import Testing
 enum LauncherLogicChecks {
     @MainActor @Test static func checkRecency() {
         let recent = RecentUse()
-        recent.touch("b")
-        recent.touch("d")
-        let rows = ["a", "b", "c", "d"].map { LauncherRow(title: $0, action: .hint, haystack: "some", recentKey: $0) }
+        recent.touch(.app("b"))
+        recent.touch(.app("d"))
+        let rows = ["a", "b", "c", "d"].map { LauncherRow(title: $0, action: .hint, haystack: "some", recentKey: .app($0)) }
         for raw in ["", "  ", "!", "some", "!some"] {
             let query = LauncherQuery(raw, summariesEnabled: false)
             #expect(query.ranked(rows, recent: recent).map(\.title) == ["d", "b", "a", "c"])
             #expect(query.ranked([], recent: recent).isEmpty)
         }
-        #expect(RecentUse.window(12) == "w:12")
-        #expect(RecentUse.app(bundleId: "com.x", path: "/p") == "a:com.x")
-        #expect(RecentUse.app(bundleId: nil, path: "/p") == "a:/p")
+        #expect(recent.stamp(.timer) == 0)
+        #expect(recent.stamp(.app("d")) > recent.stamp(.app("b")))
     }
 
     // MARK: New window command

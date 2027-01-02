@@ -70,7 +70,7 @@ struct WindowQuestion: Equatable {
     static func evidence(for search: ApprovedQuestion, snapshot snap: OverlaySnapshot, index: ScreenIndex?) -> Ask.Manifold {
         let query = search.query
         let active = index.flatMap { $0.isEnabled ? $0 : nil }
-        let history = active?.evidence(windows: snap.windows.map(\.window.windowId), terms: query.terms, budget: 40_000)
+        let history = active?.evidence(terms: query.terms, budget: 40_000)
         return Ask.manifold(
             question: query.question,
             snapshot: snap,
@@ -89,8 +89,9 @@ struct WindowQuestion: Equatable {
             let row: LauncherRow
             switch owners[match.windowId] {
             case .live(let pid):
-                guard let entry = current[match.windowId], entry.window.pid == pid else { return nil }
-                row = .window(entry)
+                guard let entry = current[match.windowId], entry.window.pid == pid,
+                      let live = LauncherRow.window(entry) else { return nil }
+                row = live
             case .closed(let title): row = .hint(title)
             case .ambiguous, nil: return nil
             }

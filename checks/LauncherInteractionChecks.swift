@@ -4,7 +4,8 @@ import AppKit
 @testable import MCWindowModel
 @testable import MCLater
 import MCNotice
-import MCIndex
+@testable import MCIndex
+@testable import MCCapture
 import Testing
 
 enum LauncherInteractionChecks {
@@ -181,7 +182,7 @@ enum LauncherInteractionChecks {
                                         workspaceTag: "A", frame: .zero, isFocused: true, isFloating: false)
         #expect(LauncherRow(title: "a", action: .launchApp(app)).icon == .file("/Acorn.app"))
         #expect(LauncherRow(title: "a", action: .newWindow(app)).icon == .file("/Acorn.app"))
-        #expect(LauncherRow.window((window: window, tag: "A")).icon == .app(42))
+        #expect(LauncherRow.window((window: window, tag: "A"))?.icon == .app(42))
         #expect(LauncherRow.timer(.prompt).icon == .symbol("timer"))
         #expect(LauncherRow.screenshot(.interactive).icon == .symbol("camera"))
         #expect(LauncherRow(title: "q", action: .whereIs(query, reindex: false)).icon == .symbol("sparkles"))
@@ -349,6 +350,55 @@ enum LauncherInteractionChecks {
         }
     }
 
+    @MainActor @Test static func searchDoesNotMixOwnersWhenAWindowNumberIsReused() async throws {
+        func snapshot(_ pid: Int32, _ title: String) -> OverlaySnapshot {
+            let item = OverlayWindowEntry(windowId: 7, pid: pid, appName: "Editor", title: title, bundleId: nil,
+                                          workspaceTag: "A", frame: .zero, isFocused: true, isFloating: false)
+            let space = OverlayHiddenWorkspace(tag: "A", windows: [item])
+            return OverlaySnapshot(debugOverlays: false, screens: [], hiddenWorkspaces: [space], ignoredWindows: [])
+        }
+        let index = ScreenIndex(executableReplaced: { true })
+        index.setEnabled(true)
+        defer { index.setEnabled(false) }
+        let old = snapshot(20, "Original")
+        index.noteSnapshot(old)
+        let catalog = LauncherCatalog(apps: { [] }, displays: [], snapshot: old, summariesEnabled: false)
+        let latest = snapshot(21, "Renamed")
+        index.noteSnapshot(snapshot(21, "Newer title"))
+        index.noteSnapshot(latest)
+
+        // The panel still lists 7/20. A fresh index pass reads 7/21.
+        var page = WindowPage()
+        let pixels = [UInt8](repeating: 0, count: 160 * 80 * 4)
+        page.observe(pixels.withUnsafeBytes { PixelTiles(pixels: $0.baseAddress!, width: 160, height: 80, bytesPerRow: 640) })
+        let work = page.read(budget: 20_000) { _ in
+            .success([FoundLine(rect: PixelRect(x: 20, y: 20, w: 80, h: 20), text: "Newer screen")])
+        }
+        let target = try #require(WindowTarget(observed: (7, 21)))
+        await index.step(targets: [target], inPass: false) { ([target: (page, work)], [target]) }
+        func matches(_ panel: LauncherCatalog) -> [LauncherRow] {
+            LauncherQuery("Newer", summariesEnabled: false).ranked(panel.windows, recent: RecentUse(), evidence: index.entry)
+        }
+        #expect(matches(catalog).isEmpty)
+        let newPanel = LauncherCatalog(apps: { [] }, displays: [], snapshot: latest, summariesEnabled: false)
+        #expect(matches(newPanel).first?.detail?.text == "Newer screen")
+
+        var approval = QuestionApproval<NSObject>()
+        let sheet = NSObject()
+        let query = try #require(WhereIsQuery("where is Newer"))
+        _ = approval.present(query, reindex: false, on: sheet)
+        guard case .send(let search) = approval.resolve(sheet, confirmed: true) else {
+            Issue.record("The fixture approved one question.")
+            return
+        }
+        let stale = WindowQuestion.evidence(for: search, snapshot: old, index: index)
+        let live = WindowQuestion.evidence(for: search, snapshot: latest, index: index)
+        #expect(stale.workspaces.first?.windows.first?.text == nil)
+        #expect(stale.workspaces.first?.windows.first?.earlier == nil)
+        #expect(live.workspaces.first?.windows.first?.text == "Newer screen")
+        #expect(live.workspaces.first?.windows.first?.earlier?.contains { $0.hasSuffix("Newer title") } == true)
+    }
+
     @MainActor @Test static func approvedQuestionUsesOneHistoryUntilIndexingStops() throws {
         let query = try #require(WhereIsQuery("where is Draft"))
         var approval = QuestionApproval<NSObject>()
@@ -406,7 +456,7 @@ enum LauncherInteractionChecks {
         #expect(rows[0].title == "Notes — Draft   ·  closed 14:07 (was on C)")
         #expect(rows[0].detail?.ranges == [NSRange(location: 4, length: 5)])
         #expect(rows[1].title == "Notes — Final   ·  B")
-        guard case .focusWindow(7, 20) = rows[1].action else {
+        guard case .focusWindow(let target) = rows[1].action, target == WindowTarget(observed: (7, 20)) else {
             Issue.record("Only the original window owner should receive focus")
             return
         }

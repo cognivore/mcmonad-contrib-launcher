@@ -1,5 +1,6 @@
 import Foundation
 import MCAsk
+import MCIndex
 import MCAwake
 import MCLater
 import MCNotice
@@ -15,7 +16,7 @@ final class LauncherCatalog {
 
     init(apps: @escaping () -> [AppIndex.AppEntry], displays: [(AttachedDisplay, ScreenRole)],
          snapshot: OverlaySnapshot?, summariesEnabled: Bool) {
-        windows = snapshot?.windows.map(LauncherRow.window) ?? []
+        windows = snapshot?.uniqueWindows.compactMap(LauncherRow.window) ?? []
         loadCommands = {
             var run: [LauncherRow] = [.timer(.prompt), .screenshot(.interactive), .whatsUp(enabled: summariesEnabled)]
             for (display, current) in displays {
@@ -31,8 +32,8 @@ final class LauncherCatalog {
 
             // Keep the built-in Screenshot command in place of the system app.
             for app in apps() where app.bundleId != "com.apple.screenshot.launcher" {
-                let key = RecentUse.app(bundleId: app.bundleId, path: app.url.path)
-                run.append(LauncherRow(title: app.name, action: .launchApp(app), haystack: app.haystack, recentKey: key))
+                run.append(LauncherRow(title: app.name, action: .launchApp(app), haystack: app.haystack,
+                                       recentKey: .app(app.bundleId ?? app.url.path)))
             }
             return run
         }
@@ -106,7 +107,7 @@ struct LauncherQuery {
     /// Any title match outranks an OCR excerpt. Equal scores prefer recent use,
     /// then the original order. Empty searches never touch the screen index.
     func ranked(_ rows: [LauncherRow], recent: RecentUse,
-                evidence: (UInt32) -> (text: String, lower: String)? = { _ in nil }) -> [LauncherRow] {
+                evidence: (WindowTarget) -> ScreenIndex.Entry? = { _ in nil }) -> [LauncherRow] {
         let lower = text.lowercased()
         let terms = TextSearch.terms(text)
         var hits: [(index: Int, score: Int, stamp: UInt64, detail: LauncherRow.Detail?)] = []
@@ -117,7 +118,7 @@ struct LauncherQuery {
             }
             if let score = text.isEmpty ? 0 : FuzzyMatch.score(query: lower, in: row.haystack) {
                 hits.append((i, score, recent.stamp(row.recentKey), nil))
-            } else if case .focusWindow(let id, _) = row.action, !terms.isEmpty, let entry = evidence(id),
+            } else if case .focusWindow(let target) = row.action, !terms.isEmpty, let entry = evidence(target),
                       let hit = TextSearch.hit(terms: terms, in: entry.text, lower: entry.lower) {
                 let detail = LauncherRow.Detail(hit.snippet, ranges: hit.ranges)
                 hits.append((i, 0, recent.stamp(row.recentKey), detail))

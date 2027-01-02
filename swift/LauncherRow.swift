@@ -11,7 +11,7 @@ struct LauncherRow {
         case newWindow(AppIndex.AppEntry)
         case timer(TimerCommand)
         case screenshot(ScreenshotCommand)
-        case focusWindow(windowId: UInt32, pid: Int32)
+        case focusWindow(WindowTarget)
         case whereIs(WhereIsQuery, reindex: Bool)
         case whatsUp(reindex: Bool)
         case viewWorkspace(tag: String)
@@ -42,10 +42,10 @@ struct LauncherRow {
     let title: String
     let action: Action
     let haystack: String
-    let recentKey: String?
+    let recentKey: RecentUse.Key?
     let detail: Detail?
 
-    init(title: String, action: Action, haystack: String = "", recentKey: String? = nil, detail: Detail? = nil) {
+    init(title: String, action: Action, haystack: String = "", recentKey: RecentUse.Key? = nil, detail: Detail? = nil) {
         self.title = title
         self.action = action
         self.haystack = haystack
@@ -60,7 +60,7 @@ struct LauncherRow {
     var icon: Icon {
         switch action {
         case .launchApp(let app), .newWindow(let app): .file(app.url.path)
-        case .focusWindow(_, let pid): .app(pid)
+        case .focusWindow(let target): .app(target.pid)
         case .timer: .symbol("timer")
         case .screenshot: .symbol("camera")
         case .whereIs, .whatsUp: .symbol("sparkles")
@@ -76,15 +76,16 @@ struct LauncherRow {
         Self(title: text, action: .hint, detail: detail)
     }
 
-    static func window(_ entry: OverlaySnapshot.TaggedWindow) -> Self {
+    static func window(_ entry: OverlaySnapshot.TaggedWindow) -> Self? {
         let (window, tag) = entry
+        guard let target = window.target else { return nil }
         let app = window.appName ?? "?"
         let title = window.title ?? ""
         let body = windowCaption(app: app, title: title)
         return Self(title: "\(body)   ·  \(tag)",
-                    action: .focusWindow(windowId: window.windowId, pid: window.pid),
+                    action: .focusWindow(target),
                     haystack: "\(app) \(title) \(tag)".lowercased(),
-                    recentKey: RecentUse.window(window.windowId))
+                    recentKey: .window(target))
     }
 
     func withDetail(_ detail: Detail) -> Self {
@@ -107,7 +108,7 @@ struct LauncherRow {
         switch command {
         case .prompt:
             return Self(title: "Timer — set a countdown", action: .timer(command),
-                        haystack: "timer countdown stopwatch alarm", recentKey: input == .field ? RecentUse.timer : nil)
+                        haystack: "timer countdown stopwatch alarm", recentKey: input == .field ? .timer : nil)
         case .start(let countdown):
             let suffix = countdown.label.isEmpty ? "" : " — \(countdown.label)"
             let unit = countdown.minutes == 1 ? "minute" : "minutes"
@@ -118,7 +119,7 @@ struct LauncherRow {
 
     @MainActor static func screenshot(_ command: ScreenshotCommand) -> Self {
         Self(title: command.title, action: .screenshot(command), haystack: "screenshot",
-             recentKey: RecentUse.screenshot)
+             recentKey: .screenshot)
     }
 
     @MainActor static func whatsUp(enabled: Bool, reindex: Bool = false, input: LauncherQuery.Input = .field) -> Self {
@@ -127,6 +128,6 @@ struct LauncherRow {
             : "What's up — start an hour from the mcmonad menu"
         return Self(title: title, action: .whatsUp(reindex: reindex),
                     haystack: "what's up whats up sup summary workspaces overview",
-                    recentKey: input == .field ? RecentUse.whatsUp : nil)
+                    recentKey: input == .field ? .whatsUp : nil)
     }
 }

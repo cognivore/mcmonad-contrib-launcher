@@ -58,9 +58,7 @@ package final class SpotlightController: NSObject, PanelInput, NSTextFieldDelega
     /// windows; picks here touch whatever was picked.
     private let recentUse = RecentUse()
 
-    package func noteFocus(_ windowId: UInt32) {
-        recentUse.touch(RecentUse.window(windowId))
-    }
+    package func noteFocus(_ target: WindowTarget) { recentUse.touch(.window(target)) }
 
     // The inbox emits UI events back to the launcher. Install it once
     // the launcher exists so its event handler can borrow us weakly.
@@ -164,7 +162,7 @@ package final class SpotlightController: NSObject, PanelInput, NSTextFieldDelega
             // "At a given moment": re-read the displayed windows as the launcher opens.
             desktop.index.requestSoon(after: 0)
             let origin = WindowFocus.frontmostFocusedWindow().map { target in
-                Origin(target: target, source: later.describe(windowId: target.windowId, pid: target.pid))
+                Origin(target: target, source: later.describe(target))
             }
             session = Session(catalog: catalog, origin: origin)
         }
@@ -270,7 +268,7 @@ package final class SpotlightController: NSObject, PanelInput, NSTextFieldDelega
             view.setBusy(report?.isRefreshing == true)
             rows = WorkspaceSummaries.results(report, lastPassEnded: desktop.index.lastPassEnded)
         case (.laterBead(let id, _), nil), (.laterBead(let id, _), .later):
-            rows = inbox?.actions(id) { later.originAlive($0) } ?? [.hint(LauncherInbox.missingBeadHint)]
+            rows = inbox?.actions(id) { later.liveTarget($0) != nil } ?? [.hint(LauncherInbox.missingBeadHint)]
         case (.browsing, _):
             guard let session, let search,
                   let query = LauncherQuery.filter(search, after: change, summariesEnabled: desktop.summaries.isEnabled,
@@ -289,9 +287,7 @@ package final class SpotlightController: NSObject, PanelInput, NSTextFieldDelega
         case .command:
             rows += query.commands(in: catalog, saved: inbox?.searchable ?? [], recent: recentUse)
         case .window:
-            rows += query.ranked(catalog.windows, recent: recentUse) { id in
-                desktop.index.entry(for: id).map { ($0.text, $0.lower) }
-            }
+            rows += query.ranked(catalog.windows, recent: recentUse, evidence: desktop.index.entry)
         case .later:
             rows += inbox?.list(query, recent: recentUse)
                 ?? [.hint("This mcmonad is built without the later inbox: set services.mcmonad.later in home-manager.")]
@@ -337,7 +333,7 @@ package final class SpotlightController: NSObject, PanelInput, NSTextFieldDelega
         case .stopAwake:                       dismiss { _ in desktop.awake?.stop() }
         case .launchApp(let app):              dismiss { _ in AppIndex.launch(app) }
         case .newWindow(let app):              dismiss { openNewWindow(of: app, restoring: $0?.target) }
-        case .focusWindow(let wid, let pid):   dismiss { _ in desktop.focus(wid, pid) }
+        case .focusWindow(let target):         dismiss { _ in desktop.focus(target) }
         case .hint:                            break
         case .whatsUp(let force):
             // Only a request from the user extends this monitoring interval.
